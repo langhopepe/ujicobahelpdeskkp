@@ -1,0 +1,61 @@
+// Prisma schema for Helpdesk Ticketing backend (MySQL)
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider     = "prisma-client-js"
+  
+  
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+model RegisteredUser {
+  id             String   @id @default(uuid())
+  email          String   @unique
+  name           String
+  identityNumber String   @unique @map("identity_number")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  tickets        Ticket[]
+
+  @@map("registered_users")
+}
+
+enum TicketStatus {
+  OPEN
+  CLOSED
+}
+
+model Ticket {
+  id               String        @id @default(uuid())
+  token            String        @unique @default(uuid())
+  status           TicketStatus  @default(OPEN)
+  issueDescription String        @map("issue_description") @db.Text
+  registeredUserId String        @map("registered_user_id")
+  registeredUser   RegisteredUser @relation(fields: [registeredUserId], references: [id])
+  handledBy        String?       @map("handled_by")
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  messages         Message[]
+
+  @@map("tickets")
+}
+
+enum MessageSender {
+  USER
+  AGENT
+  AI
+}
+
+model Message {
+  id        String        @id @default(uuid())
+  ticketId  String        @map("ticket_id")
+  ticket    Ticket        @relation(fields: [ticketId], references: [id])
+  sender    MessageSender
+  content   String        @db.Text
+  createdAt DateTime      @default(now())
+
+  @@map("messages")
+}

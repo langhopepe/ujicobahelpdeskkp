@@ -1,0 +1,40 @@
+# Render blueprint (root repo). Backend hidup di subfolder backend/.
+# Deploy: Render -> New -> Blueprint -> pilih repo ini.
+# Variabel bernilai "sync: false" diisi di dashboard Render setelah deploy pertama.
+services:
+  - type: web
+    name: helpdesk-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    buildCommand: npm install && npx prisma generate
+    startCommand: node src/server.js
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: DB_SSL_REJECT_UNAUTHORIZED
+        value: "false"
+      - key: DB_CONNECTION_LIMIT
+        value: "5"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        value: "Helpdesk <ballcorn.help@gmail.com>"
+      - key: TICKET_BASE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false

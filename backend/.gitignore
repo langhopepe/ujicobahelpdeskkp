@@ -1,0 +1,17 @@
+# Dependencies
+node_modules
+
+# Environment variables (never commit real credentials)
+.env
+.env.local
+
+# Prisma generated client (regenerated via `npx prisma generate`)
+/src/generated/prisma
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db

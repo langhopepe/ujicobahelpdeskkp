@@ -1,0 +1,47 @@
+{
+  "name": "helpdesk-backend",
+  "version": "1.0.0",
+  "description": "Backend for the AI-powered Helpdesk Ticketing app (Express + Prisma/MySQL + WebSocket)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio",
+    "db:generate": "prisma generate",
+    "test": "node --test"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "keywords": [
+    "helpdesk",
+    "ticketing",
+    "express",
+    "prisma",
+    "websocket",
+    "gemini"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "@prisma/adapter-mariadb": "^7.9.1",
+    "@prisma/client": "^7.9.1",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "nodemailer": "^9.0.5",
+    "uuid": "^14.0.1",
+    "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "prisma": "^7.9.1"
+  }
+}
