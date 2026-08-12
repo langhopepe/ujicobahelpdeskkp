@@ -28,9 +28,9 @@ if (isConfigured()) {
       user: process.env.SMTP_USER,
       pass: process.env.SMTP_PASS,
     },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 15_000,
+    connectionTimeout: 30_000,
+    greetingTimeout: 30_000,
+    socketTimeout: 60_000,
   });
   console.log(
     "[email] Nodemailer transporter siap (SMTP: %s:%s)",
@@ -51,7 +51,8 @@ async function sendTicketCreatedEmail({ to, name, token }) {
     return { sent: false, reason: "SMTP tidak dikonfigurasi" };
   }
 
-  const link = `http://localhost:5173/ticket/${token}`;
+  const baseUrl = (process.env.TICKET_BASE_URL || "http://localhost:5173/ticket").replace(/\/+$/, "");
+  const link = `${baseUrl}/${token}`;
   const from =
     process.env.SMTP_FROM ||
     (process.env.SMTP_USER
