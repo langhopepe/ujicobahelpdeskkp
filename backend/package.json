@@ -5,6 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
+    "build": "prisma generate",
     "dev": "node --watch src/server.js",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
@@ -28,7 +29,7 @@
   "license": "ISC",
   "type": "commonjs",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
