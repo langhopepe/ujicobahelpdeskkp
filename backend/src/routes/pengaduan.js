@@ -11,6 +11,8 @@ const { randomUUID } = require("node:crypto");
 
 const prisma = require("../config/database");
 const emailService = require("../services/email.service");
+const assignmentService = require("../services/assignment.service");
+const { requireAgent } = require("../middleware/auth");
 const {
   broadcastToAgents,
   getTicketState,
@@ -68,6 +70,14 @@ router.post("/pengaduan", async (req, res, next) => {
       select: { id: true, token: true, status: true, createdAt: true },
     });
 
+    // Round-robin assignment: pick the next agent + email them so they do not
+    // need to be online to be notified of the new ticket.
+    const { agent: assignedAgent } = await assignmentService.assignTicket({
+      ticketId: ticket.id,
+      ticketShort: ticket.token.slice(0, 8),
+      issueDescription,
+    });
+
     // Live-notify connected agent dashboards about the new ticket.
     broadcastToAgents({
       type: "ticket:new",
@@ -77,6 +87,7 @@ router.post("/pengaduan", async (req, res, next) => {
         status: ticket.status,
         issueDescription,
         createdAt: ticket.createdAt,
+        agentId: assignedAgent?.id ?? null,
         registeredUser: { id: user.id, name: user.name, email: user.email },
       },
     });
@@ -106,10 +117,10 @@ router.post("/pengaduan", async (req, res, next) => {
 });
 
 /**
- * GET /api/tickets?status=OPEN
- * Returns ticket summaries (for the agent dashboard sidebar).
+ * GET /api/tickets?status=OPEN|CLOSED (agent auth required)
+ * Returns ticket summaries (for the agent dashboard sidebar / history).
  */
-router.get("/tickets", async (req, res, next) => {
+router.get("/tickets", requireAgent, async (req, res, next) => {
   try {
     const status = typeof req.query.status === "string" ? req.query.status : undefined;
 
@@ -118,6 +129,7 @@ router.get("/tickets", async (req, res, next) => {
       orderBy: { createdAt: "desc" },
       include: {
         registeredUser: { select: { id: true, name: true, email: true } },
+        agent: { select: { id: true, name: true, email: true } },
         _count: { select: { messages: true } },
       },
     });

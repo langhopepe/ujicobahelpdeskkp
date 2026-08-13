@@ -18,6 +18,7 @@ const { WebSocketServer } = require("ws");
 const prisma = require("./config/database");
 const pengaduanRoutes = require("./routes/pengaduan");
 const adminRoutes = require("./routes/admin");
+const agentRoutes = require("./routes/agent");
 const { attachTicketChat } = require("./websocket/ticketChat");
 
 const PORT = Number(process.env.PORT) || 5000;
@@ -49,6 +50,7 @@ app.use((req, _res, next) => {
 // ---------------------------------------------------------------------------
 app.use("/api", pengaduanRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/agent", agentRoutes);
 
 // ---------------------------------------------------------------------------
 // Health check (useful to verify the server is up)

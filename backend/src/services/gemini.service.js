@@ -12,6 +12,8 @@ require("dotenv").config();
 
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
+const { buildSystemPrompt } = require("./knowledgeBase.service");
+
 const MODEL = "gemini-flash-latest";
 
 function isConfigured() {
@@ -44,16 +46,25 @@ function buildHistory(messages) {
  * Get an AI reply for `message` given prior conversation `messages`.
  * @param {Array<{sender: string, content: string}>} messages ordered ascending
  * @param {string} message
+ * @param {{kbMatches?: Array<{category: string, question: string, answer: string, score: number}>, retry?: boolean}} [options]
  * @returns {Promise<{ok: true, reply: string} | {ok: false, error: string}>}
  */
-async function getAiReply(messages, message) {
+async function getAiReply(messages, message, options = {}) {
   if (!isConfigured()) {
     return { ok: false, error: "GEMINI_API_KEY tidak dikonfigurasi di .env" };
   }
 
+  const systemPrompt = buildSystemPrompt(
+    options.kbMatches || [],
+    Boolean(options.retry),
+  );
+
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
   const model = genAI.getGenerativeModel({ model: MODEL });
-  const chat = model.startChat({ history: buildHistory(messages) });
+  const chat = model.startChat({
+    history: buildHistory(messages),
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+  });
 
   try {
     const result = await chat.sendMessage(message);
@@ -67,5 +78,7 @@ async function getAiReply(messages, message) {
     return { ok: false, error: err.message };
   }
 }
+
+module.exports = { getAiReply, isConfigured, MODEL };
 
 module.exports = { getAiReply, isConfigured, MODEL };

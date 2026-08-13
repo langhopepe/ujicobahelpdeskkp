@@ -29,15 +29,17 @@ enum TicketStatus {
 }
 
 model Ticket {
-  id               String        @id @default(uuid())
-  token            String        @unique @default(uuid())
-  status           TicketStatus  @default(OPEN)
-  issueDescription String        @map("issue_description") @db.Text
-  registeredUserId String        @map("registered_user_id")
+  id               String         @id @default(uuid())
+  token            String         @unique @default(uuid())
+  status           TicketStatus   @default(OPEN)
+  issueDescription String         @map("issue_description") @db.Text
+  registeredUserId String         @map("registered_user_id")
   registeredUser   RegisteredUser @relation(fields: [registeredUserId], references: [id])
-  handledBy        String?       @map("handled_by")
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  agentId          String?        @map("agent_id")
+  agent            Agent?         @relation(fields: [agentId], references: [id])
+  handledBy        String?        @map("handled_by")
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
   messages         Message[]
 
   @@map("tickets")
@@ -58,4 +60,36 @@ model Message {
   createdAt DateTime      @default(now())
 
   @@map("messages")
+}
+
+enum AgentRole {
+  AGENT
+  ADMIN
+}
+
+model Agent {
+  id           String      @id @default(uuid())
+  email        String      @unique
+  name         String
+  role         AgentRole   @default(AGENT)
+  passwordHash String      @map("password_hash")
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  tickets      Ticket[]
+
+  @@map("agents")
+}
+
+model KnowledgeBase {
+  id        String   @id @default(uuid())
+  category  String
+  question  String   @db.Text
+  answer    String   @db.Text
+  keywords  String?  @db.Text
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("knowledge_base")
 }

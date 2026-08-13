@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   Bell,
@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   ChevronLeft,
   Headset,
+  History,
   Inbox,
   LayoutDashboard,
   Loader2,
+  LogOut,
   MessageSquareText,
   RefreshCw,
   Send,
@@ -19,7 +21,11 @@ import {
 } from "lucide-react";
 
 import {
+  getTickets,
   getOpenTickets,
+  getAgentToken,
+  getStoredAgentUser,
+  clearAgentSession,
   extractApiError,
   type AgentTicket,
 } from "../lib/api";
@@ -27,7 +33,9 @@ import { useAgentSocket } from "../hooks/useAgentSocket";
 import type { ChatMessage } from "../hooks/useTicketSocket";
 import { MessageList } from "../components/ChatMessageList";
 
-/** State label per ticket in the active list (see backend ticketState). */
+type Tab = "open" | "closed";
+
+/** State label per open ticket in the active list (see backend ticketState). */
 function stateLabel(ticket: AgentTicket): string {
   if (ticket.state === "taken") return "Diambil alih agen";
   if (ticket.state === "esc") return "Diminta alih ke agen";
@@ -35,22 +43,24 @@ function stateLabel(ticket: AgentTicket): string {
 }
 
 export default function Dashboard() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const [agentUser] = useState(() => getStoredAgentUser());
+  const token = getAgentToken();
+
+  const [tab, setTab] = useState<Tab>("open");
   const [tickets, setTickets] = useState<AgentTicket[]>([]);
+  const [history, setHistory] = useState<AgentTicket[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [notifiedIds, setNotifiedIds] = useState<Set<string>>(new Set());
-  const [agentName, setAgentName] = useState(
-    () => localStorage.getItem("helpdesk_agent_name") ?? "",
-  );
-
-  useEffect(() => {
-    localStorage.setItem("helpdesk_agent_name", agentName);
-  }, [agentName]);
 
   const selectedIdRef = useRef<string | null>(null);
   const ticketsRef = useRef<AgentTicket[]>([]);
   const leaveTicketRef = useRef<(ticketId: string) => void>(() => {});
+  const openAutoRef = useRef(searchParams.get("ticket") ?? "");
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
@@ -60,14 +70,69 @@ export default function Dashboard() {
     ticketsRef.current = tickets;
   }, [tickets]);
 
-  const fetchList = useCallback(() => {
+  const handleAuthFailure = useCallback(() => {
+    clearAgentSession();
+    navigate("/agent-login");
+  }, [navigate]);
+
+  const handleListError = useCallback(
+    (err: unknown) => {
+      const message = extractApiError(err);
+      if (message.toLowerCase().includes("autentikasi") || message === "Sesi tidak valid atau telah kedaluwarsa.") {
+        handleAuthFailure();
+        return;
+      }
+      setListError(message);
+    },
+    [handleAuthFailure],
+  );
+
+  const fetchActive = useCallback(() => {
     setLoadingList(true);
     setListError(null);
     getOpenTickets()
       .then((data) => setTickets(data))
-      .catch((err: unknown) => setListError(extractApiError(err)))
+      .catch((err: unknown) => handleListError(err))
       .finally(() => setLoadingList(false));
+  }, [handleListError]);
+
+  const fetchHistory = useCallback(() => {
+    getTickets("CLOSED")
+      .then(setHistory)
+      .catch((err: unknown) => handleListError(err));
+  }, [handleListError]);
+
+  // Initial load + auto-open deep link.
+  useEffect(() => {
+    if (!agentUser || !token) {
+      navigate("/agent-login");
+      return;
+    }
+    fetchActive();
+    fetchHistory();
+
+    const target = openAutoRef.current;
+    if (target) {
+      // Wait until the list loads so the ticket exists before opening it.
+      const timer = setInterval(() => {
+        const found = ticketsRef.current.find((t) => t.id === target);
+        if (found) {
+          clearInterval(timer);
+          if (found.state !== "ai") handleSelect(found);
+        }
+      }, 600);
+      setTimeout(() => clearInterval(timer), 15000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Fit 3: real-time + polling fallback keeps the active list fresh without a
+  // manual refresh.
+  useEffect(() => {
+    if (!agentUser || !token) return;
+    const poll = window.setInterval(fetchActive, 15000);
+    return () => window.clearInterval(poll);
+  }, [agentUser, token, fetchActive]);
 
   const handleTicketEscalated = useCallback(
     (ticketId: string) => {
@@ -80,27 +145,42 @@ export default function Dashboard() {
         next.add(ticketId);
         return next;
       });
-      if (!exists) fetchList();
+      if (!exists) fetchActive();
     },
-    [fetchList],
+    [fetchActive],
   );
 
-  const handleTicketClosed = useCallback((ticketId: string) => {
-    setTickets((prev) => prev.filter((t) => t.id !== ticketId));
-    setNotifiedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(ticketId);
-      return next;
+  const handleTicketClosed = useCallback(
+    (ticketId: string) => {
+      setTickets((prev) => prev.filter((t) => t.id !== ticketId));
+      setNotifiedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(ticketId);
+        return next;
+      });
+      if (selectedIdRef.current === ticketId) {
+        leaveTicketRef.current(ticketId);
+        setSelectedId(null);
+      }
+      fetchHistory();
+    },
+    [fetchHistory],
+  );
+
+  const handleTicketNew = useCallback((ticket: AgentTicket) => {
+    setTickets((prev) => {
+      if (prev.some((t) => t.id === ticket.id)) return prev;
+      return [
+        { ...ticket, state: ticket.state ?? "ai", _count: ticket._count ?? { messages: 1 } },
+        ...prev,
+      ];
     });
-    if (selectedIdRef.current === ticketId) {
-      leaveTicketRef.current(ticketId);
-      setSelectedId(null);
-    }
   }, []);
 
   const {
     status,
     errorMessage,
+    profile,
     messages,
     active,
     joinTicket,
@@ -111,26 +191,20 @@ export default function Dashboard() {
     reconnect,
   } = useAgentSocket(
     {
-      onTicketNew: useCallback((ticket: AgentTicket) => {
-        setTickets((prev) => [ticket, ...prev.filter((t) => t.id !== ticket.id)]);
-      }, []),
+      onTicketNew: handleTicketNew,
       onTicketEscalated: handleTicketEscalated,
       onTicketClosed: handleTicketClosed,
     },
-    agentName,
+    token,
   );
 
   useEffect(() => {
     leaveTicketRef.current = leaveTicket;
   }, [leaveTicket]);
 
-  useEffect(() => {
-    fetchList();
-  }, [fetchList]);
-
   const handleSelect = (ticket: AgentTicket) => {
-    // An agent can only open a chat AFTER the ticket was escalated to them.
-    if (ticket.state === "ai") return;
+    // An agent can only open a LIVE chat AFTER the ticket was escalated to them.
+    if (ticket.status === "OPEN" && ticket.state === "ai") return;
 
     if (selectedId && selectedId !== ticket.id) {
       leaveTicket(selectedId);
@@ -163,65 +237,100 @@ export default function Dashboard() {
     return ok;
   };
 
+  if (!agentUser || !token) return null;
+
+  const activeList = tab === "open" ? tickets : history;
+
   return (
     <div className="h-screen flex flex-col bg-slate-100">
-      <Header agentName={agentName} onAgentName={setAgentName} />
+      <Header
+        profile={profile ?? agentUser}
+        onLogout={() => {
+          clearAgentSession();
+          navigate("/agent-login");
+        }}
+      />
 
       <main className="flex-1 min-h-0 w-full max-w-6xl mx-auto px-4 pb-4 flex gap-4">
-        {/* Sidebar: daftar tiket aktif */}
+        {/* Sidebar: daftar tiket */}
         <aside className="w-80 shrink-0 rounded-2xl bg-white border border-slate-200 flex flex-col min-h-0 overflow-hidden">
-          <div className="shrink-0 px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900">Tiket Aktif</h2>
-            <div className="flex items-center gap-2">
-              {notifiedIds.size > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-700 px-2 py-0.5 text-[11px] font-bold">
-                  <Bell className="w-3 h-3" />
-                  {notifiedIds.size} tugas
-                </span>
-              )}
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                  status === "connected"
-                    ? "bg-emerald-100 text-emerald-700"
-                    : "bg-slate-100 text-slate-500"
-                }`}
-              >
+          <div className="shrink-0 px-4 py-3 border-b border-slate-200 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900">Daftar Tiket</h2>
+              <div className="flex items-center gap-2">
+                {tab === "open" && notifiedIds.size > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-700 px-2 py-0.5 text-[11px] font-bold">
+                    <Bell className="w-3 h-3" />
+                    {notifiedIds.size} tugas
+                  </span>
+                )}
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    status === "connected" ? "bg-emerald-500" : "bg-slate-400"
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    status === "connected"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-slate-100 text-slate-500"
                   }`}
-                />
-                {status === "connected" ? "Online" : "Offline"}
-              </span>
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      status === "connected" ? "bg-emerald-500" : "bg-slate-400"
+                    }`}
+                  />
+                  {status === "connected" ? "Online" : "Offline"}
+                </span>
+              </div>
+            </div>
+            <div className="flex rounded-lg bg-slate-100 p-1 text-xs font-semibold">
+              <TabButton
+                active={tab === "open"}
+                onClick={() => setTab("open")}
+                icon={<Inbox className="w-3.5 h-3.5" />}
+                label={`Aktif (${tickets.length})`}
+              />
+              <TabButton
+                active={tab === "closed"}
+                onClick={() => setTab("closed")}
+                icon={<History className="w-3.5 h-3.5" />}
+                label={`Riwayat (${history.length})`}
+              />
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {loadingList && (
+            {loadingList && tab === "open" && (
               <p className="flex items-center gap-2 px-4 py-6 text-sm text-slate-400">
                 <Loader2 className="w-4 h-4 animate-spin" /> Memuat...
               </p>
             )}
 
-            {!loadingList && listError && (
+            {tab === "open" && !loadingList && listError && (
               <p className="flex items-start gap-2 px-4 py-6 text-sm text-red-600">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 {listError}
               </p>
             )}
 
-            {!loadingList && !listError && tickets.length === 0 && (
+            {tab === "open" && !loadingList && !listError && tickets.length === 0 && (
               <div className="px-4 py-10 text-center text-slate-400">
                 <MessageSquareText className="mx-auto w-8 h-8 mb-2" />
                 <p className="text-sm">Belum ada tiket aktif.</p>
               </div>
             )}
 
+            {tab === "closed" && history.length === 0 && (
+              <div className="px-4 py-10 text-center text-slate-400">
+                <History className="mx-auto w-8 h-8 mb-2" />
+                <p className="text-sm">Belum ada tiket yang ditutup.</p>
+              </div>
+            )}
+
             <ul>
-              {tickets.map((ticket) => {
-                const available = ticket.state !== "ai";
+              {activeList.map((ticket) => {
+                const isClosed = ticket.status === "CLOSED";
+                const available = isClosed || ticket.state !== "ai";
                 const isNotified = notifiedIds.has(ticket.id);
                 const isSelected = selectedId === ticket.id;
+                const mine = ticket.agent?.id === agentUser?.id;
                 return (
                   <li key={ticket.id}>
                     <button
@@ -256,17 +365,23 @@ export default function Dashboard() {
                       </p>
                       <p
                         className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                          ticket.state === "esc"
-                            ? "text-amber-600"
-                            : ticket.state === "taken"
-                              ? "text-sky-600"
-                              : "text-slate-400"
+                          isClosed
+                            ? "text-slate-400"
+                            : ticket.state === "esc"
+                              ? "text-amber-600"
+                              : ticket.state === "taken"
+                                ? "text-sky-600"
+                                : "text-slate-400"
                         }`}
                       >
                         {ticket.state === "esc" && (
                           <Bell className="w-3 h-3" />
                         )}
-                        {stateLabel(ticket)}
+                        {isClosed
+                          ? "Ditutup"
+                          : mine
+                            ? "Ditugaskan ke Anda · " + stateLabel(ticket)
+                            : stateLabel(ticket)}
                       </p>
                     </button>
                   </li>
@@ -279,12 +394,17 @@ export default function Dashboard() {
         {/* Main area: chat */}
         <section className="flex-1 min-w-0 rounded-2xl bg-white border border-slate-200 flex flex-col overflow-hidden">
           {!active ? (
-            <EmptyChat />
+            <EmptyChat tab={tab} />
           ) : (
             <>
               <ChatHeader
-                ticket={tickets.find((t) => t.id === active.ticketId)}
+                ticket={
+                  tab === "open"
+                    ? tickets.find((t) => t.id === active.ticketId)
+                    : history.find((t) => t.id === active.ticketId)
+                }
                 takenOver={active.takenOver}
+                readOnly={active.readOnly}
                 closed={active.status === "CLOSED"}
                 onTakeOver={() => handleTakeOver(active.ticketId)}
                 onClose={() => closeTicket(active.ticketId)}
@@ -292,7 +412,16 @@ export default function Dashboard() {
               <ConnectionBanner status={status} error={errorMessage} onReconnect={reconnect} />
               <MessageScroller messages={messages} />
               <ChatInput
-                disabled={status !== "connected" || active.status === "CLOSED"}
+                disabled={
+                  status !== "connected" ||
+                  active.status === "CLOSED" ||
+                  active.readOnly
+                }
+                placeholder={
+                  active.readOnly
+                    ? "Tiket ini sudah ditutup — hanya untuk melihat riwayat"
+                    : undefined
+                }
                 onSend={handleSend}
               />
             </>
@@ -303,12 +432,39 @@ export default function Dashboard() {
   );
 }
 
-function Header({
-  agentName,
-  onAgentName,
+function TabButton({
+  active,
+  onClick,
+  icon,
+  label,
 }: {
-  agentName: string;
-  onAgentName: (value: string) => void;
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+        active
+          ? "bg-white text-sky-700 shadow-sm"
+          : "text-slate-500 hover:text-slate-700"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+function Header({
+  profile,
+  onLogout,
+}: {
+  profile: { name: string; role: string };
+  onLogout: () => void;
 }) {
   return (
     <header className="bg-white border-b border-slate-200 shrink-0">
@@ -321,27 +477,23 @@ function Header({
             <p className="font-bold text-slate-900 leading-tight">
               Dashboard Agent
             </p>
-            <p className="text-xs text-slate-400 leading-tight">
-              Terima tugas, ambil alih & balas langsung
+            <p className="text-xs text-slate-400 leading-tight truncate">
+              {profile.name}
+              {profile.role === "ADMIN" ? " · Admin" : ""}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <input
-            type="text"
-            value={agentName}
-            onChange={(e) => onAgentName(e.target.value)}
-            placeholder="Nama Anda (agent)"
-            className="w-40 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/30"
-          />
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800"
-            title="Ringkasan & statistik admin"
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            Admin
-          </Link>
+          {profile.role === "ADMIN" && (
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800"
+              title="Kelola agent & master data"
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              Admin
+            </Link>
+          )}
           <Link
             to="/"
             className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800"
@@ -349,22 +501,34 @@ function Header({
             <ChevronLeft className="w-4 h-4" />
             Beranda
           </Link>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-red-600"
+          >
+            <LogOut className="w-4 h-4" />
+            Keluar
+          </button>
         </div>
       </div>
     </header>
   );
 }
 
-function EmptyChat() {
+function EmptyChat({ tab }: { tab: Tab }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-3 p-8">
       <span className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-slate-100">
-        <Inbox className="w-8 h-8" />
+        {tab === "closed" ? (
+          <History className="w-8 h-8" />
+        ) : (
+          <Inbox className="w-8 h-8" />
+        )}
       </span>
       <p className="text-sm text-center max-w-xs">
-        Tiket muncul sebagai tugas di sini setelah user meminta alih ke agen
-        (atau layanan AI gagal). Anda hanya bisa membuka tiket yang sudah
-        dinotifikasi ke Anda.
+        {tab === "closed"
+          ? "Pilih tiket dari riwayat untuk meninjau percakapan lama (read-only)."
+          : "Tiket muncul sebagai tugas di sini setelah user meminta alih ke agen (atau layanan AI gagal). Anda hanya bisa membuka tiket yang sudah dinotifikasi ke Anda."}
       </p>
     </div>
   );
@@ -373,12 +537,14 @@ function EmptyChat() {
 function ChatHeader({
   ticket,
   takenOver,
+  readOnly,
   closed,
   onTakeOver,
   onClose,
 }: {
   ticket: AgentTicket | undefined;
   takenOver: boolean;
+  readOnly: boolean;
   closed: boolean;
   onTakeOver: () => void;
   onClose: () => void;
@@ -399,9 +565,9 @@ function ChatHeader({
         <button
           type="button"
           onClick={onClose}
-          disabled={closed || !ticket}
+          disabled={closed || readOnly || !ticket}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-1 ${
-            closed || !ticket
+            closed || readOnly || !ticket
               ? "bg-slate-100 text-slate-400 cursor-not-allowed"
               : "bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-400"
           }`}
@@ -412,15 +578,15 @@ function ChatHeader({
         <button
           type="button"
           onClick={onTakeOver}
-          disabled={takenOver}
+          disabled={takenOver || readOnly}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-1 ${
-            takenOver
+            takenOver || readOnly
               ? "bg-slate-100 text-slate-400 cursor-not-allowed"
               : "bg-amber-500 text-white hover:bg-amber-600 focus:ring-amber-400"
           }`}
         >
           <BotOff className="w-4 h-4" />
-          {takenOver ? "AI Dinonaktifkan" : "Ambil Alih Chat"}
+          {readOnly ? "Read-only" : takenOver ? "AI Dinonaktifkan" : "Ambil Alih Chat"}
         </button>
       </div>
     </div>
@@ -455,9 +621,11 @@ function MessageScroller({ messages }: { messages: ChatMessage[] }) {
 
 function ChatInput({
   disabled,
+  placeholder,
   onSend,
 }: {
   disabled: boolean;
+  placeholder?: string;
   onSend: (content: string) => boolean;
 }) {
   const [draft, setDraft] = useState("");
@@ -485,7 +653,11 @@ function ChatInput({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder={disabled ? "Tunggu koneksi..." : "Ketik balasan untuk user..."}
+        placeholder={
+          disabled
+            ? placeholder ?? "Koneksi/izin tidak tersedia..."
+            : "Ketik balasan untuk user..."
+        }
         disabled={disabled}
         className="flex-1 resize-none rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-sky-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/30 disabled:bg-slate-100 disabled:text-slate-400"
       />

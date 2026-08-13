@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentTicket } from "../lib/api";
+import type { AgentTicket, AgentUser } from "../lib/api";
 import { WS_BASE_URL, type ChatMessage } from "./useTicketSocket";
 
 export type AgentSocketStatus = "connecting" | "connected" | "error" | "closed";
@@ -9,6 +9,7 @@ export interface ActiveChat {
   ticketId: string;
   status: "OPEN" | "CLOSED";
   takenOver: boolean;
+  readOnly: boolean;
 }
 
 interface AgentServerEvent {
@@ -17,10 +18,12 @@ interface AgentServerEvent {
   ticketId?: string;
   status?: string;
   takenOver?: boolean;
+  readOnly?: boolean;
   message?: ChatMessage;
   messages?: ChatMessage[];
   messageText?: string;
   ticket?: AgentTicket;
+  agent?: AgentUser;
 }
 
 interface AgentSocketOptions {
@@ -30,7 +33,7 @@ interface AgentSocketOptions {
 }
 
 /**
- * Agent dashboard socket (ws://<host>/?role=agent).
+ * Agent dashboard socket (ws://<host>/?role=agent&token=<JWT>).
  *
  * Handles the agent's own lifecycle (connect, join a ticket, take over a
  * ticket, send messages) and surfaces live group broadcasts (user/ai/agent
@@ -38,7 +41,7 @@ interface AgentSocketOptions {
  */
 export function useAgentSocket(
   options: AgentSocketOptions = {},
-  agentName?: string,
+  token?: string | null,
 ) {
   const onTicketNewRef = useRef(options.onTicketNew);
   const onTicketEscalatedRef = useRef(options.onTicketEscalated);
@@ -52,6 +55,7 @@ export function useAgentSocket(
 
   const [status, setStatus] = useState<AgentSocketStatus>("connecting");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [profile, setProfile] = useState<AgentUser | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [active, setActive] = useState<ActiveChat | null>(null);
   const [session, setSession] = useState(0);
@@ -67,12 +71,17 @@ export function useAgentSocket(
   }, []);
 
   useEffect(() => {
+    if (!token) {
+      setStatus("error");
+      setErrorMessage("Sesi agent tidak valid. Silakan login kembali.");
+      return;
+    }
+
     setStatus("connecting");
     setErrorMessage(null);
 
-    const name = agentName?.trim() || "Agent";
     const ws = new WebSocket(
-      `${WS_BASE_URL}/?role=agent&name=${encodeURIComponent(name)}`,
+      `${WS_BASE_URL}/?role=agent&token=${encodeURIComponent(token)}`,
     );
     socketRef.current = ws;
 
@@ -88,12 +97,14 @@ export function useAgentSocket(
         case "connected":
           setStatus("connected");
           setErrorMessage(null);
+          if (data.agent) setProfile(data.agent);
           break;
         case "joined":
           setActive({
             ticketId: data.ticketId ?? "",
             status: data.status === "CLOSED" ? "CLOSED" : "OPEN",
             takenOver: Boolean(data.takenOver),
+            readOnly: Boolean(data.readOnly),
           });
           break;
         case "history":
@@ -138,7 +149,7 @@ export function useAgentSocket(
       if (socketRef.current === ws) socketRef.current = null;
       ws.close();
     };
-  }, [session, appendUnique, agentName]);
+  }, [token, session, appendUnique]);
 
   const send = useCallback((payload: Record<string, unknown>) => {
     const ws = socketRef.current;
@@ -195,6 +206,7 @@ export function useAgentSocket(
   return {
     status,
     errorMessage,
+    profile,
     messages,
     active,
     joinTicket,

@@ -178,17 +178,10 @@ export default function Home() {
         <p className="mt-5 text-center text-sm text-slate-500">
           Untuk petugas helpdesk:{" "}
           <Link
-            to="/dashboard"
+            to="/agent-login"
             className="font-medium text-sky-600 hover:text-sky-700"
           >
-            buka Dashboard Agent
-          </Link>{" "}
-          ·{" "}
-          <Link
-            to="/admin"
-            className="font-medium text-sky-600 hover:text-sky-700"
-          >
-            lihat Ringkasan Admin
+            login sebagai Agent/Admin
           </Link>
         </p>
       </div>
